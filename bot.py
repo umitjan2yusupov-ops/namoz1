@@ -26,6 +26,8 @@ from telegram.ext import (ApplicationBuilder, CommandHandler, ContextTypes,
 TOKEN = os.environ["BOT_TOKEN"]
 METHOD = os.getenv("METHOD", "3")
 SCHOOL = os.getenv("SCHOOL", "1")
+FAJR_ANGLE = os.getenv("FAJR_ANGLE")  # например 15
+ISHA_ANGLE = os.getenv("ISHA_ANGLE", "17")
 DB = Path("users.json")
 KAABA = (21.422487, 39.826206)
 PRAYER_KEYS = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]
@@ -160,12 +162,23 @@ def loc_keyboard(uid) -> ReplyKeyboardMarkup:
 
 # ---------- расчёты ----------
 async def fetch_timings(lat, lon, date=None) -> dict:
-    day = (date or datetime.utcnow()).strftime("%d-%m-%Y")
-    params = {"latitude": lat, "longitude": lon, "method": METHOD, "school": SCHOOL}
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"https://api.aladhan.com/v1/timings/{day}", params=params)
-        r.raise_for_status()
-        return r.json()["data"]
+    async def _get(d):
+        params = {"latitude": lat, "longitude": lon, "method": METHOD, "school": SCHOOL}
+        if FAJR_ANGLE:
+            params["method"] = "99"
+            params["methodSettings"] = f"{FAJR_ANGLE},null,{ISHA_ANGLE}"
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(
+                f"https://api.aladhan.com/v1/timings/{d.strftime('%d-%m-%Y')}", params=params)
+            r.raise_for_status()
+            return r.json()["data"]
+
+    data = await _get(date or datetime.utcnow())
+    if date is None:  # дата должна быть по местному времени пользователя
+        local = datetime.now(ZoneInfo(data["meta"]["timezone"]))
+        if local.strftime("%d-%m-%Y") != data["date"]["gregorian"]["date"]:
+            data = await _get(local)
+    return data
 
 
 def qibla(lat, lon):
